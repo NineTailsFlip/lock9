@@ -33,7 +33,7 @@ build without the patch), Lock falls back to Android's own PIN prompt.
 | Calls, alarms, the camera and the emergency dialer show over it | ✅ — they're shown-when-locked activities above Lock |
 | Home over one of them (the camera) returns to the lock screen, then home once unlocked | ✅ — patch `0009` starts Lock, which goes home after the unlock |
 | An app over the lock screen asks for the unlock (the camera's gallery) | ✅ — patch `0009`: Lock takes the PIN ("unlock to continue") in place of the bouncer, and the app carries on once unlocked |
-| Uncovered when what was over it goes | ✅ — patch `0009` brings Lock back rather than the stock keyguard; `0014` does so with the screen off too (an app started over it) |
+| Uncovered when what was over it goes | ✅ — patch `0009` brings Lock back rather than the stock keyguard; `0014` does so with the screen off too (an app started over it); Lock itself also comes back to the front when the screen comes on to the keyguard with something else on top |
 | SystemUI's own bouncer (a confirm or Menu key on the stock keyguard, an action that needs the unlock) | ✅ — patch `0014` shows Lock instead; only Lock asking for it (pattern or password) gets the bouncer |
 | Wallpaper | — Nine screens are black |
 | Lock screen rotation, AOD / ambient display, double-tap to wake, lift to wake | — |

@@ -3,9 +3,13 @@ package io.github.ninetailsflip.lock
 import android.app.Application
 import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import io.github.ninetailsflip.update.SetupChoices
@@ -59,6 +63,36 @@ class LockApp : Application() {
         runCatching { SetupChoices.adopt(this) }
         grantNotificationAccess()
         watchKeyguard()
+        watchScreenOn()
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * The screen came on to the keyguard with Lock not in front: something was started over it
+     * while the screen was off (an app, a notification, adb), and the keyguard didn't change, so
+     * nothing else brings Lock back - the stock lock screen would show. Lock puts itself in front
+     * again, a moment after the screen comes on (by then it would have resumed if it were on top).
+     * android_vendor_thor2's patch 0014 does the same from SystemUI, earlier; this covers a build
+     * without it.
+     */
+    private fun watchScreenOn() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                handler.removeCallbacksAndMessages(SCREEN_ON_TOKEN)
+                handler.postDelayed({ reassertIfCovered() }, SCREEN_ON_TOKEN, REASSERT_DELAY_MS)
+            }
+        }
+        runCatching { registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_ON), RECEIVER_NOT_EXPORTED) }
+            .onFailure { Log.w(TAG, "Can't hear the screen come on", it) }
+    }
+
+    private fun reassertIfCovered() {
+        val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (locked && !LockActivity.topResumed) {
+            Log.d(TAG, "screen on with the keyguard locked and Lock not in front: back in front")
+            show(this, reassert = true)
+        }
     }
 
     private fun watchKeyguard() {
@@ -95,12 +129,17 @@ class LockApp : Application() {
 
     companion object {
         private const val TAG = "Lock"
+        private val SCREEN_ON_TOKEN = Any()
+        /** How long after the screen comes on Lock checks it's in front. */
+        const val REASSERT_DELAY_MS = 500L
 
-        fun show(context: Context) {
+        /** [reassert]: Lock may already be there, a little late to resume; it keeps what's typed. */
+        fun show(context: Context, reassert: Boolean = false) {
             try {
                 context.startActivity(
                     Intent(context, LockActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        .putExtra(LockActivity.EXTRA_REASSERT, reassert),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't show the lock screen: the stock one stays", e)

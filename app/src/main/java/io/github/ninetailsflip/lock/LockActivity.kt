@@ -175,8 +175,16 @@ class LockActivity : NineActivity() {
         super.onPause()
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        topResumed = isTopResumedActivity
+    }
+
     override fun onDestroy() {
-        if (current === this) current = null
+        if (current === this) {
+            current = null
+            topResumed = false
+        }
         LockFeed.onChange = null
         worker.shutdownNow()
         super.onDestroy()
@@ -185,6 +193,8 @@ class LockActivity : NineActivity() {
     /** The phone locked again while this was open (a second lock after a call, say). */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Put back in front after something covered it (LockApp): nothing typed is lost.
+        if (intent.getBooleanExtra(EXTRA_REASSERT, false)) return render()
         stopUnlocking()
         clearTyped()
         takeRequest(intent)
@@ -498,6 +508,12 @@ class LockActivity : NineActivity() {
         const val SHOW_ACTION = "org.thor2.keyguard.action.SHOW"
         const val EXTRA_DISMISS = "org.thor2.keyguard.extra.DISMISS"
         const val EXTRA_THEN_HOME = "org.thor2.keyguard.extra.THEN_HOME"
+        /** Lock's own: started again by LockApp because something was over it. */
+        const val EXTRA_REASSERT = "io.github.ninetailsflip.lock.extra.REASSERT"
+
+        /** The lock screen is the top resumed activity (in front, with the screen on). */
+        @Volatile var topResumed = false
+            private set
 
         private var shown = java.lang.ref.WeakReference<LockActivity>(null)
 

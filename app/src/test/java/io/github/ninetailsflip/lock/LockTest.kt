@@ -84,6 +84,20 @@ class LockTest {
         assertFalse(activity.isFinishing)
     }
 
+    @Test
+    fun `put back in front after something covered it, it keeps what's typed`() {
+        val km = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        km.setKeyguardLocked(true)
+        km.setIsDeviceSecure(true)
+        val controller = Robolectric.buildActivity(LockActivity::class.java).setup()
+        val activity = controller.get()
+        activity.onKeyDown(KeyEvent.KEYCODE_4, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_4))
+        controller.newIntent(android.content.Intent(context, LockActivity::class.java).putExtra(LockActivity.EXTRA_REASSERT, true))
+        assertTrue(texts(activity).contains("●"))
+        controller.newIntent(android.content.Intent(context, LockActivity::class.java))
+        assertFalse("locked again: a fresh start", texts(activity).contains("●"))
+    }
+
     private fun texts(activity: LockActivity): List<String> {
         fun collect(v: View, out: MutableList<String>) {
             when (v) {
