@@ -49,6 +49,8 @@ class LockActivity : NineActivity() {
     private var message: String? = null
     private var throttledUntil = 0L
     private var checking = false
+    /** The PIN was right and SystemUI was asked to finish the keyguard; waiting for it to go. */
+    private var unlocking = false
     /** The notification to open once unlocked (OK on it with the PIN still to type). */
     private var pendingOpen: LockNotification? = null
     private var torchOn = false
@@ -88,10 +90,9 @@ class LockActivity : NineActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         current = this
-        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true) {
-            finish()
-            return
-        }
+        // The system may start this a moment before the keyguard reads as locked (SystemUI starts
+        // it as the keyguard goes up): it goes only if the phone is still unlocked after a while.
+        if (!isLocked()) handler.postDelayed({ if (!isLocked()) finish() }, NOT_LOCKED_GRACE_MS)
         val side = dp(Dimens.SIDE_PADDING_DP)
         clock = TextView(this).apply {
             textSize = 56f
@@ -184,6 +185,7 @@ class LockActivity : NineActivity() {
     /** The phone locked again while this was open (a second lock after a call, say). */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        stopUnlocking()
         clearTyped()
         takeRequest(intent)
         render()
@@ -204,6 +206,8 @@ class LockActivity : NineActivity() {
         finish()
         overridePendingTransition(0, 0)
     }
+
+    private fun isLocked() = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
 
     // ── Drawing ─────────────────────────────────────────────────────────────────────────────
 
@@ -238,6 +242,7 @@ class LockActivity : NineActivity() {
             entry == Entry.SIM_PUK -> "SIM PUK: $dots"
             entry == Entry.SIM_NEW_PIN -> "New SIM PIN: $dots"
             checking -> "Checking…"
+            unlocking -> "Unlocking…"
             typed.isNotEmpty() -> dots
             else -> ""
         }
@@ -279,7 +284,7 @@ class LockActivity : NineActivity() {
     }
 
     private fun typeDigit(digit: Char) {
-        if (checking || remainingThrottle() > 0) return
+        if (checking || unlocking || remainingThrottle() > 0) return
         if (entry == Entry.PIN && !Unlocker.isSecure(this)) return
         if (typed.length >= 16) return
         typed.append(digit)
@@ -340,7 +345,15 @@ class LockActivity : NineActivity() {
         }
         checking = true
         worker.execute {
-            val result = Unlocker.check(this, pin)
+            // A check that failed (not a wrong PIN: LockSettingsService busy, say) is tried once
+            // more before Android's own prompt takes over.
+            val result = Unlocker.check(this, pin).let { first ->
+                if (first != PinCheck.Unavailable) first
+                else {
+                    SystemClock.sleep(CHECK_RETRY_MS)
+                    Unlocker.check(this, pin)
+                }
+            }
             runOnUiThread {
                 checking = false
                 clearTyped()
@@ -387,13 +400,37 @@ class LockActivity : NineActivity() {
         }
     }
 
-    /** Asks SystemUI to finish the keyguard; LockApp hears it go and closes this. If it hasn't
-     *  gone in a while (a build without the SystemUI hook), Android's own prompt takes over. */
+    /** Asks SystemUI to finish the keyguard; LockApp hears it go and closes this. SystemUI can be
+     *  slow to (the phone short of memory), so the request is repeated while it's waited for;
+     *  only if the keyguard is still there long after (a build without the SystemUI hook) does
+     *  Android's own prompt take over, rather than coming up over a right PIN. */
     private fun unlock() {
+        unlocking = true
+        unlockAskedAt = SystemClock.elapsedRealtime()
         Unlocker.dismissKeyguard(this)
-        handler.postDelayed({
-            if (!isFinishing && getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) systemPrompt()
-        }, 1500)
+        handler.removeCallbacks(unlockWait)
+        handler.postDelayed(unlockWait, UNLOCK_RETRY_MS)
+    }
+
+    private var unlockAskedAt = 0L
+
+    private val unlockWait = object : Runnable {
+        override fun run() {
+            if (isFinishing || !isLocked()) return
+            if (SystemClock.elapsedRealtime() - unlockAskedAt >= UNLOCK_FALLBACK_MS) {
+                stopUnlocking()
+                render()
+                systemPrompt()
+                return
+            }
+            Unlocker.dismissKeyguard(this@LockActivity)
+            handler.postDelayed(this, UNLOCK_RETRY_MS)
+        }
+    }
+
+    private fun stopUnlocking() {
+        unlocking = false
+        handler.removeCallbacks(unlockWait)
     }
 
     /** Android's own PIN prompt: for a pattern or password, or when this screen's check can't run. */
@@ -449,6 +486,14 @@ class LockActivity : NineActivity() {
     }
 
     companion object {
+        /** How long a lock screen started while the keyguard doesn't read as locked yet stays. */
+        const val NOT_LOCKED_GRACE_MS = 1_000L
+        /** How often SystemUI is asked again to finish the keyguard after a right PIN. */
+        const val UNLOCK_RETRY_MS = 2_000L
+        /** How long after a right PIN Android's own prompt takes over if the keyguard stays. */
+        const val UNLOCK_FALLBACK_MS = 10_000L
+        private const val CHECK_RETRY_MS = 300L
+
         /** What the system starts this with (patch 0009); only it and SystemUI may (the manifest). */
         const val SHOW_ACTION = "org.thor2.keyguard.action.SHOW"
         const val EXTRA_DISMISS = "org.thor2.keyguard.extra.DISMISS"

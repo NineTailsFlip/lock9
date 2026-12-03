@@ -2,6 +2,7 @@ package io.github.ninetailsflip.lock
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -15,6 +16,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 class LockTest {
@@ -52,7 +54,34 @@ class LockTest {
     fun `without the keyguard locked it doesn't stay`() {
         shadowOf(context.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(false)
         val activity = Robolectric.buildActivity(LockActivity::class.java).setup().get()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(LockActivity.NOT_LOCKED_GRACE_MS))
         assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun `started a moment before the keyguard reads as locked, it stays`() {
+        val km = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        km.setKeyguardLocked(false)
+        val activity = Robolectric.buildActivity(LockActivity::class.java).setup().get()
+        assertFalse("not gone at once", activity.isFinishing)
+        km.setKeyguardLocked(true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(LockActivity.NOT_LOCKED_GRACE_MS))
+        assertFalse(activity.isFinishing)
+    }
+
+    @Test
+    fun `a slow SystemUI is asked again rather than Android's prompt coming up`() {
+        val km = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        km.setKeyguardLocked(true)
+        km.setIsDeviceSecure(false)
+        val activity = Robolectric.buildActivity(LockActivity::class.java).setup().get()
+        fun unlocks() = shadowOf(context).broadcastIntents.count { it.action == Unlocker.UNLOCK_ACTION }
+        activity.onKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+        assertEquals(1, unlocks())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(LockActivity.UNLOCK_RETRY_MS))
+        assertEquals("asked again while the keyguard stays", 2, unlocks())
+        assertTrue(texts(activity).contains("Unlocking…"))
+        assertFalse(activity.isFinishing)
     }
 
     private fun texts(activity: LockActivity): List<String> {
